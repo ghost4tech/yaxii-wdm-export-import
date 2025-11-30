@@ -21,6 +21,7 @@ class Yaxii_WDM_Export_Import {
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_styles' ) );
 		add_action( 'admin_post_yaxii_wdm_export', array( $this, 'handle_export' ) );
 		add_action( 'admin_post_yaxii_wdm_import', array( $this, 'handle_import' ) );
+		add_action( 'admin_post_yaxii_wdm_cleanup', array( $this, 'handle_cleanup' ) );
 	}
 
 	public function handle_export() {
@@ -84,6 +85,11 @@ class Yaxii_WDM_Export_Import {
 			wp_die( 'Invalid JSON file.' );
 		}
 
+		// Check if TranslatePress is active
+		if ( ! class_exists( 'TRP_Translate_Press' ) && ! defined( 'TRP_PLUGIN_DIR' ) ) {
+			wp_die( 'TranslatePress must be installed and active to import translations.' );
+		}
+
 		global $wpdb;
 		$truncate = isset( $_POST['truncate_tables'] ) && $_POST['truncate_tables'] == '1';
 
@@ -135,6 +141,29 @@ class Yaxii_WDM_Export_Import {
 		exit;
 	}
 
+	public function handle_cleanup() {
+		check_admin_referer( 'yaxii_wdm_cleanup_action', 'yaxii_wdm_cleanup_nonce' );
+
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( 'Unauthorized user' );
+		}
+
+		global $wpdb;
+
+		// 1. Drop Tables
+		$tables = $wpdb->get_results( "SHOW TABLES LIKE '{$wpdb->prefix}trp_%'", ARRAY_N );
+		foreach ( $tables as $table ) {
+			$table_name = $table[0];
+			$wpdb->query( "DROP TABLE IF EXISTS $table_name" );
+		}
+
+		// 2. Delete Options
+		$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'trp_%'" );
+
+		// Redirect back
+		wp_redirect( admin_url( 'admin.php?page=yaxii-wdm-export-import&tab=cleanup&message=cleanup_success' ) );
+		exit;
+	}
 
 	public function add_admin_menu() {
 		add_menu_page(
@@ -160,20 +189,51 @@ class Yaxii_WDM_Export_Import {
 			<h2 class="nav-tab-wrapper">
 				<a href="?page=yaxii-wdm-export-import&tab=export" class="nav-tab <?php echo $active_tab == 'export' ? 'nav-tab-active' : ''; ?>">Export</a>
 				<a href="?page=yaxii-wdm-export-import&tab=import" class="nav-tab <?php echo $active_tab == 'import' ? 'nav-tab-active' : ''; ?>">Import</a>
+				<a href="?page=yaxii-wdm-export-import&tab=cleanup" class="nav-tab <?php echo $active_tab == 'cleanup' ? 'nav-tab-active' : ''; ?>">Cleanup</a>
 			</h2>
 
 			<div class="yaxii-wdm-content">
 				<?php
 				if ( $active_tab == 'export' ) {
 					$this->render_export_tab();
-				} else {
+				} elseif ( $active_tab == 'import' ) {
 					$this->render_import_tab();
+				} else {
+					$this->render_cleanup_tab();
 				}
 				?>
 			</div>
 		</div>
 		<?php
 	}
+
+	// ... (render_export_tab and render_import_tab remain unchanged)
+
+	private function render_cleanup_tab() {
+		if ( isset( $_GET['message'] ) && $_GET['message'] == 'cleanup_success' ) {
+			?>
+			<div class="notice notice-success is-dismissible">
+				<p>TranslatePress data cleaned up successfully! You can now reinstall/reactivate TranslatePress.</p>
+			</div>
+			<?php
+		}
+		?>
+		<div class="card">
+			<h2>Cleanup / Reset TranslatePress Data</h2>
+			<p>Use this tool to completely remove all TranslatePress tables and options from your database.</p>
+			<div class="notice notice-error inline">
+				<p><strong>DANGER:</strong> This will delete ALL translations and TranslatePress settings. This action cannot be undone.</p>
+			</div>
+			<br>
+			<form method="post" action="<?php echo admin_url( 'admin-post.php' ); ?>" onsubmit="return confirm('Are you sure you want to delete all TranslatePress data? This cannot be undone.');">
+				<input type="hidden" name="action" value="yaxii_wdm_cleanup">
+				<?php wp_nonce_field( 'yaxii_wdm_cleanup_action', 'yaxii_wdm_cleanup_nonce' ); ?>
+				<button type="submit" class="button button-link-delete button-hero">Delete All TranslatePress Data</button>
+			</form>
+		</div>
+		<?php
+	}
+
 
 	private function render_export_tab() {
 		?>
